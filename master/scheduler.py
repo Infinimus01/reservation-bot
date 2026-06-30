@@ -187,70 +187,67 @@ def _hm_sub5(h: int, m: int) -> tuple[int, int]:
 def _tick():
     now = datetime.now(tz=PARIS_TZ)
     rows = _read_schedule()
+    current_hm = (now.hour, now.minute)
 
-    active_row = None
+    # Collect all enabled rows that apply today
+    today_rows: list[dict[str, str]] = []
     for row in rows:
         if row.get("enabled", "true").strip().lower() in ("false", "0", "no", "off"):
             continue
         if _date_matches(row.get("date", "daily"), now):
-            active_row = row
+            today_rows.append(row)
+
+    if not today_rows:
+        logger.debug("No active schedule entries for today (%s)", now.strftime("%Y-%m-%d"))
+        return
+
+    # Check if current time falls in ANY of today's windows
+    in_window = False
+    for row in today_rows:
+        start = _parse_hm(row.get("start_time", ""))
+        stop = _parse_hm(row.get("stop_time", ""))
+        if not start or not stop:
+            logger.warning("Invalid schedule row (bad start/stop time): %s", row)
+            continue
+        if stop < start:
+            row_in_window = current_hm >= start or current_hm < stop
+        else:
+            row_in_window = start <= current_hm < stop
+        if row_in_window:
+            in_window = True
+            logger.debug(
+                "Paris %02d:%02d | matched window %02d:%02d–%02d:%02d",
+                now.hour, now.minute, start[0], start[1], stop[0], stop[1],
+            )
             break
 
-    if not active_row:
-        logger.debug("No active schedule entry for today (%s)", now.strftime("%Y-%m-%d"))
-        return
-
-    start = _parse_hm(active_row.get("start_time", ""))
-    stop = _parse_hm(active_row.get("stop_time", ""))
-
-    if not start or not stop:
-        logger.warning("Invalid schedule row (bad start/stop time): %s", active_row)
-        return
-
-    current_hm = (now.hour, now.minute)
-    # Overnight window support: if stop < start the window crosses midnight
-    if stop < start:
-        in_window = current_hm >= start or current_hm < stop
-    else:
-        in_window = start <= current_hm < stop
     running = _service_active()
 
-    logger.debug(
-        "Paris %02d:%02d | window %02d:%02d–%02d:%02d | bot=%s | in_window=%s",
-        now.hour, now.minute,
-        start[0], start[1], stop[0], stop[1],
-        "running" if running else "stopped",
-        in_window,
-    )
-
-    # Pre-warm FlareSolverr sessions PREWARM_MINUTES_BEFORE before start
-    prewarm_hm = _hm_sub5(*start)
-    pkey = _prewarm_key(start, active_row.get("date", "daily"))
-    if prewarm_hm <= current_hm < start and pkey not in _prewarm_done and not running:
-        _prewarm_done.add(pkey)
-        flare_urls = _flaresolverr_urls()
-        if flare_urls:
-            logger.info(
-                "Pre-warming %d FlareSolverr instance(s) — %d min before start at %02d:%02d",
-                len(flare_urls), PREWARM_MINUTES_BEFORE, start[0], start[1],
-            )
-            _prewarm_all(flare_urls)
-        else:
-            logger.debug("No FLARESOLVERR_URLS set — skipping pre-warm")
+    # Pre-warm for any upcoming start that is within PREWARM_MINUTES_BEFORE
+    flare_urls = _flaresolverr_urls()
+    for row in today_rows:
+        start = _parse_hm(row.get("start_time", ""))
+        if not start:
+            continue
+        prewarm_hm = _hm_sub5(*start)
+        pkey = _prewarm_key(start, row.get("date", "daily"))
+        if prewarm_hm <= current_hm < start and pkey not in _prewarm_done and not running:
+            _prewarm_done.add(pkey)
+            if flare_urls:
+                logger.info(
+                    "Pre-warming %d FlareSolverr instance(s) — %d min before start at %02d:%02d",
+                    len(flare_urls), PREWARM_MINUTES_BEFORE, start[0], start[1],
+                )
+                _prewarm_all(flare_urls)
+            else:
+                logger.debug("No FLARESOLVERR_URLS set — skipping pre-warm")
 
     if in_window and not running:
-        logger.info(
-            "Schedule window %02d:%02d–%02d:%02d active, bot is stopped → starting",
-            start[0], start[1], stop[0], stop[1],
-        )
+        logger.info("A schedule window is active, bot is stopped → starting")
         _start()
     elif not in_window and running:
-        logger.info(
-            "Schedule window ended at %02d:%02d, bot is running → stopping",
-            stop[0], stop[1],
-        )
+        logger.info("No active schedule window right now, bot is running → stopping")
         _stop()
-        # Clean up pre-warmed sessions file after bot stops
         if PREWARM_SESSIONS_FILE.exists():
             try:
                 PREWARM_SESSIONS_FILE.unlink()
