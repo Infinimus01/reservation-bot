@@ -429,6 +429,29 @@ def extract_available_dates_from_calendar_html(html: str) -> list[str]:
         seen.add(resolved_date)
         available_dates.append(resolved_date)
 
+    # The calendar renders only the current month view, so next-month dates
+    # (e.g. July 1 when the page opens on June) won't appear as clickable <td>
+    # elements. Supplement with the JS date window to catch those dates.
+    window = _extract_calendar_date_window(html)
+    if window is not None:
+        disabled_dates = set(_extract_calendar_string_array(html, "disabledDates"))
+        soldout_dates = set(_extract_calendar_string_array(html, "soldoutDates"))
+        disabled_weekdays = _extract_calendar_number_array(html, "disabledWeekDays")
+
+        current = window[0]
+        while current <= window[1]:
+            current_str = current.strftime("%Y-%m-%d")
+            js_weekday = (current.weekday() + 1) % 7
+            if (
+                current_str not in seen
+                and current_str not in disabled_dates
+                and current_str not in soldout_dates
+                and js_weekday not in disabled_weekdays
+            ):
+                seen.add(current_str)
+                available_dates.append(current_str)
+            current += timedelta(days=1)
+
     if available_dates:
         return sorted(available_dates)
 
@@ -436,27 +459,7 @@ def extract_available_dates_from_calendar_html(html: str) -> list[str]:
     if open_dates:
         return open_dates
 
-    window = _extract_calendar_date_window(html)
-    if window is None:
-        return []
-
-    disabled_dates = set(_extract_calendar_string_array(html, "disabledDates"))
-    soldout_dates = set(_extract_calendar_string_array(html, "soldoutDates"))
-    disabled_weekdays = _extract_calendar_number_array(html, "disabledWeekDays")
-
-    current = window[0]
-    while current <= window[1]:
-        current_str = current.strftime("%Y-%m-%d")
-        js_weekday = (current.weekday() + 1) % 7
-        if (
-            current_str not in disabled_dates
-            and current_str not in soldout_dates
-            and js_weekday not in disabled_weekdays
-        ):
-            available_dates.append(current_str)
-        current += timedelta(days=1)
-
-    return available_dates
+    return []
 
 
 def extract_available_slots_from_response(payload: dict[str, Any]) -> list[dict[str, Any]]:
