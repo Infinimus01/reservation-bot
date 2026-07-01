@@ -404,17 +404,36 @@ async def claim_burner_emails(
             ttl_days=ttl_days,
         )
 
-        async with http.post(
-            f"{api_base}/api/emails/claim",
-            headers=headers,
-            json={"count": count, "site": site_name},
-        ) as resp:
-            body = await resp.text()
-            if resp.status != 200:
+        # Retry on 500/deadlock — parallel workers can cause DB contention on
+        # the burner API server. A short random backoff resolves the deadlock.
+        import asyncio as _asyncio
+        import random as _random
+        _claim_max_retries = 4
+        _claim_body = ""
+        _claim_data: dict = {}
+        for _attempt in range(_claim_max_retries):
+            async with http.post(
+                f"{api_base}/api/emails/claim",
+                headers=headers,
+                json={"count": count, "site": site_name},
+            ) as resp:
+                _claim_body = await resp.text()
+                if resp.status == 200:
+                    _claim_data = await _read_json_response(resp)
+                    break
+                if resp.status == 500 and _attempt < _claim_max_retries - 1:
+                    delay = 1.0 + _random.uniform(0, 2) * (_attempt + 1)
+                    logger.warning(
+                        "Burner claim HTTP 500 (deadlock?), retrying in %.1fs "
+                        "(attempt %d/%d): %s",
+                        delay, _attempt + 1, _claim_max_retries, _claim_body[:200],
+                    )
+                    await _asyncio.sleep(delay)
+                    continue
                 raise RuntimeError(
-                    f"Burner claim failed (HTTP {resp.status}): {body[:300]}"
+                    f"Burner claim failed (HTTP {resp.status}): {_claim_body[:300]}"
                 )
-            data = await _read_json_response(resp)
+        data = _claim_data
 
     claimed_emails = _extract_claimed_emails(data)
     if len(claimed_emails) < count:
