@@ -252,6 +252,14 @@ def run_booking_job(
         metadata["booking_ref"] = booking_ref
 
     if outcome == "success":
+        # Use the email/phone actually submitted in the booking form — these
+        # are fresh per attempt and may differ from task.email / task.phone.
+        actual_email = str(terminal.get("resolved_email", "")).strip() or task.email
+        actual_phone = str(terminal.get("resolved_phone", "")).strip()
+        if actual_email:
+            metadata["resolved_email"] = actual_email
+        if actual_phone:
+            metadata["resolved_phone"] = actual_phone
         return JobResultMessage(
             task_id=task.task_id,
             worker_id=worker_id,
@@ -260,7 +268,7 @@ def run_booking_job(
             failure_reason="",
             flaresolverr_url="",
             upstream_proxy=upstream_proxy,
-            email=task.email,
+            email=actual_email,
             metadata=metadata,
         )
 

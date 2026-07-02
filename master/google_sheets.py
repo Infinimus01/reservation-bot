@@ -822,7 +822,7 @@ class GoogleSheetsTaskSource:
                 if isinstance(metadata_email, str):
                     resolved_email = metadata_email.strip()
 
-            runtime_values = {
+            runtime_values: dict[str, Any] = {
                 "email": resolved_email,
                 "status": task.status,
                 "stage": task.stage,
@@ -831,6 +831,12 @@ class GoogleSheetsTaskSource:
                 "assigned_worker": task.assigned_worker or "",
                 "metadata": json.dumps(metadata_payload, sort_keys=True, default=str),
             }
+            # On confirmed bookings write the actual phone used so the sheet
+            # reflects what's on the ticket.
+            if task.status == "completed":
+                resolved_phone = str(metadata_payload.get("resolved_phone", "")).strip()
+                if resolved_phone:
+                    runtime_values["phone"] = resolved_phone
 
             for field_name, value in runtime_values.items():
                 column_index = header_map.get(field_name)

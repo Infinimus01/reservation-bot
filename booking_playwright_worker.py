@@ -1648,34 +1648,34 @@ async def run_instance_playwright(
 
     _stage("Initialising")
 
-    # ── Generate a FRESH, UNIQUE identity for EVERY attempt ───────────
-    # The site rejects a booking when the same name / phone / email has already
-    # been used — even by a previous failed or partial attempt — so a repeated
-    # identity ("same data, multiple accounts") is refused. We therefore IGNORE
-    # any name/phone/zip on the sheet and synthesise a brand-new identity on each
-    # attempt (including retries). Only the booking request itself
-    # (date / time / ticket_count) is taken from the task.
     country = (user_details.country or "").strip() or "United States Of America"
 
-    # Per-attempt-unique seed → unique phone/zip; faker gives high-variety,
-    # realistic names (the built-in name pool is only ~144 combos and would
-    # collide quickly over a campaign).
+    # Per-attempt seed → unique phone/zip each attempt (anti-detection).
     attempt_seed = (
         f"{task_id}|{instance_id}|{os.getpid()}|{time.time_ns()}|{random.getrandbits(64)}"
     )
     contact = generate_personal_details(attempt_seed)
-    try:
-        _fake = Faker()
-        first = _fake.first_name()
-        last = _fake.last_name()
-    except Exception:
-        first, last = contact["firstName"], contact["lastName"]
     phone = contact["phone"]
     zip_code = contact["zip"]
-    _log(f"Fresh identity (unique per attempt): {first} {last} | phone={phone} | zip={zip_code}")
 
-    # ── Generate email — ALWAYS fresh per attempt ─────────────────────
-    # Derived from the fresh name above, with random digits, so it is unique too.
+    # Use firstName/lastName from the sheet when provided — ticket will then
+    # show the client's real name. Fall back to fresh faker only when blank.
+    sheet_first = (user_details.firstName or "").strip()
+    sheet_last = (user_details.lastName or "").strip()
+    if sheet_first and sheet_last:
+        first, last = sheet_first, sheet_last
+        _log(f"Using sheet name: {first} {last} | phone={phone} | zip={zip_code}")
+    else:
+        try:
+            _fake = Faker()
+            first = _fake.first_name()
+            last = _fake.last_name()
+        except Exception:
+            first, last = contact["firstName"], contact["lastName"]
+        _log(f"Generated name (sheet blank): {first} {last} | phone={phone} | zip={zip_code}")
+
+    # Email is always fresh per attempt (unique burner each time, derived from
+    # the name so it looks realistic).
     email_provider = os.getenv("WORKER_EMAIL_PROVIDER", "faker").strip() or "faker"
     _stage("Generating email")
     try:
@@ -1735,6 +1735,11 @@ async def run_instance_playwright(
             m = _re.search(r"[?&]orderhash=([^&#]+)", engine._confirmed_url, _re.IGNORECASE)
             extra["booking_ref"] = m.group(1) if m else engine._confirmed_url
             _log(f"Booking reference: {extra['booking_ref']}", logging.INFO)
+        # Report the actual email and phone used so master can write them back
+        # to the sheet — these differ from the task's original values when the
+        # worker generated a fresh identity.
+        extra["resolved_email"] = email
+        extra["resolved_phone"] = phone
         _finish("success", "Completed", extra=extra)
 
     except OrderLimitError as exc:
