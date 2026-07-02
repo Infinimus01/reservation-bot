@@ -1747,6 +1747,8 @@ async def run_instance_playwright(
         # worker generated a fresh identity.
         extra["resolved_email"] = email
         extra["resolved_phone"] = phone
+        extra["resolved_firstName"] = first
+        extra["resolved_lastName"] = last
         _finish("success", "Completed", extra=extra)
 
     except OrderLimitError as exc:

@@ -255,14 +255,20 @@ def run_booking_job(
         metadata["booking_ref"] = booking_ref
 
     if outcome == "success":
-        # Use the email/phone actually submitted in the booking form — these
-        # are fresh per attempt and may differ from task.email / task.phone.
+        # Use the email/phone/name actually submitted in the booking form — these
+        # are fresh per attempt and may differ from task values when generated.
         actual_email = str(terminal.get("resolved_email", "")).strip() or task.email
         actual_phone = str(terminal.get("resolved_phone", "")).strip()
+        actual_first = str(terminal.get("resolved_firstName", "")).strip()
+        actual_last = str(terminal.get("resolved_lastName", "")).strip()
         if actual_email:
             metadata["resolved_email"] = actual_email
         if actual_phone:
             metadata["resolved_phone"] = actual_phone
+        if actual_first:
+            metadata["resolved_firstName"] = actual_first
+        if actual_last:
+            metadata["resolved_lastName"] = actual_last
         return JobResultMessage(
             task_id=task.task_id,
             worker_id=worker_id,

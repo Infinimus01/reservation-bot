@@ -831,12 +831,18 @@ class GoogleSheetsTaskSource:
                 "assigned_worker": task.assigned_worker or "",
                 "metadata": json.dumps(metadata_payload, sort_keys=True, default=str),
             }
-            # On confirmed bookings write the actual phone used so the sheet
-            # reflects what's on the ticket.
+            # On confirmed bookings write the actual name/phone/email used so
+            # the sheet always reflects exactly what's on the ticket.
             if task.status == "completed":
                 resolved_phone = str(metadata_payload.get("resolved_phone", "")).strip()
                 if resolved_phone:
                     runtime_values["phone"] = resolved_phone
+                resolved_first = str(metadata_payload.get("resolved_firstName", "")).strip()
+                if resolved_first:
+                    runtime_values["firstName"] = resolved_first
+                resolved_last = str(metadata_payload.get("resolved_lastName", "")).strip()
+                if resolved_last:
+                    runtime_values["lastName"] = resolved_last
 
             for field_name, value in runtime_values.items():
                 column_index = header_map.get(field_name)
