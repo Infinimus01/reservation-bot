@@ -761,14 +761,29 @@ class BookingEngine:
         self._stage("STEP 3/6: Personal Details")
         await self._step3_details(page)
 
-        self._stage("STEP 4/6: Donation Page")
-        await self._step4_donation(page)
+        # Steps 4→5→6 may need one retry: if the Turnstile token is stale the
+        # server rejects the final submission and bounces back to /donation.
+        # Retrying re-solves the Turnstile with a fresh token.
+        for _donation_attempt in range(2):
+            self._stage("STEP 4/6: Donation Page")
+            await self._step4_donation(page)
 
-        self._stage("STEP 5/6: Summary Page")
-        await self._step5_summary(page)
+            self._stage("STEP 5/6: Summary Page")
+            await self._step5_summary(page)
 
-        self._stage("STEP 6/6: Final Payment")
-        await self._step6_complete(page)
+            self._stage("STEP 6/6: Final Payment")
+            try:
+                await self._step6_complete(page)
+                break
+            except ConfirmationError:
+                if _donation_attempt == 0 and "donation" in page.url.lower():
+                    self._log(
+                        "Server bounced back to /donation after Complete — "
+                        "Turnstile token likely stale. Retrying steps 4→5→6.",
+                        logging.WARNING,
+                    )
+                    continue
+                raise
 
         self._log("Booking complete ✅", logging.INFO)
 
