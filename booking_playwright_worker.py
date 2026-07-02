@@ -674,6 +674,8 @@ class BookingEngine:
         self._log = log
         self._stage = stage_cb
         self._confirmed_url: str = ""
+        self._flare_cookies: list = []
+        self._context: Any = None
 
     # ------------------------------------------------------------------
     # Public entry-point
@@ -732,6 +734,9 @@ class BookingEngine:
             if flare_ua:
                 ctx_kwargs["user_agent"] = flare_ua
             context = await p.chromium.launch_persistent_context(**ctx_kwargs)
+            # Store for cookie restoration after AJAX 403 (DataDome cookie poisoning fix)
+            self._flare_cookies = flare_cookies
+            self._context = context
             try:
                 if flare_cookies:
                     await context.add_cookies(flare_cookies)
@@ -979,7 +984,14 @@ class BookingEngine:
             except PlaywrightBookingError:
                 raise
             except Exception as _parse_exc:
-                self._log(f"Timeslot AJAX: HTTP {ts_result.get('status')} | parse error: {_parse_exc} | body[0:300]: {ts_text[:300]}", logging.WARNING)
+                _ts_status = ts_result.get('status') if ts_result else None
+                self._log(f"Timeslot AJAX: HTTP {_ts_status} | parse error: {_parse_exc} | body[0:300]: {ts_text[:300]}", logging.WARNING)
+                if _ts_status == 403:
+                    # DataDome blocked the XHR endpoint. The 403 response may have
+                    # set a poisoned datadome cookie that will break the personal-details
+                    # navigation. Re-inject the original FlareSolverr cookies to
+                    # overwrite it before proceeding.
+                    await self._restore_flare_cookies("AJAX 403")
         except PlaywrightBookingError:
             raise
         except Exception as exc:
@@ -1556,6 +1568,23 @@ class BookingEngine:
 
         self._log(f"BOOKING CONFIRMED ✅  {final_url}", logging.INFO)
         self._confirmed_url = final_url
+
+    # ------------------------------------------------------------------
+    # Cookie restoration helper
+    # ------------------------------------------------------------------
+
+    async def _restore_flare_cookies(self, reason: str) -> None:
+        """Re-inject FlareSolverr cookies to overwrite any poisoned datadome cookie."""
+        if not self._flare_cookies or self._context is None:
+            return
+        try:
+            await self._context.add_cookies(self._flare_cookies)
+            self._log(
+                f"CF cookies re-injected after {reason} — datadome cookie restored",
+                logging.INFO,
+            )
+        except Exception as exc:
+            self._log(f"Cookie re-inject failed (non-fatal): {exc}", logging.WARNING)
 
     # ------------------------------------------------------------------
     # Guard helper — check for blocks on any page
