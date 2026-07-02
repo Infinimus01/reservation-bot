@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -1439,13 +1440,15 @@ class BookingEngine:
         await self._guard_block_with_solve(page, "final payment page")
 
         # The T&C form + Turnstile widget render asynchronously after navigation.
-        # Reading the sitekey too early returns nothing → we'd fall back to a
-        # hardcoded key and solve a token the server rejects (bouncing the flow
-        # back to /donation). Poll up to ~24s for the widget / T&C to appear.
-        for _ in range(12):
+        # Poll up to ~40s for the widget / T&C to appear. Broadened selector to
+        # include challenges.cloudflare.com iframes (Turnstile's actual iframe domain).
+        for _ in range(20):
             ready = await page.evaluate(
                 """() => ({
-                    widget: !!document.querySelector('.cf-turnstile, [data-sitekey], iframe[src*="turnstile"]'),
+                    widget: !!document.querySelector(
+                        '.cf-turnstile, [data-sitekey], '
+                        + 'iframe[src*="turnstile"], iframe[src*="challenges.cloudflare.com"]'
+                    ),
                     terms: !!document.querySelector('input[name="terms-and-conditions"]'),
                 })"""
             )
@@ -1469,32 +1472,65 @@ class BookingEngine:
                 f"HTML snippet: {html[:400]}"
             )
 
-        # Extract Turnstile sitekey
+        # --- Sitekey extraction: DOM first, then raw HTML, then fallback ---
         site_key = await page.evaluate("""
         () => {
             const el = document.querySelector('.cf-turnstile, [data-sitekey]');
             if (el) return el.getAttribute('data-sitekey') || '';
-            const iframe = document.querySelector('iframe[src*="turnstile"]');
+            // Turnstile iframes live on challenges.cloudflare.com, sitekey in ?k= param
+            const iframe = document.querySelector(
+                'iframe[src*="turnstile"], iframe[src*="challenges.cloudflare.com"]'
+            );
             if (iframe) {
-                const m = (iframe.src || '').match(/[?&]k=([^&]+)/);
+                const src = iframe.src || '';
+                const m = src.match(/[?&]k=([^&]+)/);
                 if (m) return m[1];
+                const m2 = src.match(/sitekey=([^&]+)/);
+                if (m2) return m2[1];
             }
             for (const s of document.querySelectorAll('script')) {
-                const m = (s.textContent || '').match(/sitekey["\\s:=]+["']([0-9a-zA-Z_-]+)["']/);
+                const t = s.textContent || '';
+                const m = t.match(/sitekey["\\s:=]+["']([0-9a-zA-Z_-]+)["']/);
                 if (m) return m[1];
+                // All CF Turnstile keys start with 0x4
+                const m2 = t.match(/(0x4[A-Za-z0-9_-]{10,})/);
+                if (m2) return m2[1];
             }
             return '';
         }
         """)
 
+        # If DOM gave nothing, try Python regex on raw HTML
         if not site_key:
-            site_key = DEFAULT_PAYMENT_TURNSTILE_SITEKEY
+            _m = re.search(r'data-sitekey=["\']([^"\']+)["\']', html)
+            if _m:
+                site_key = _m.group(1)
+        if not site_key:
+            # All Turnstile sitekeys begin with 0x4
+            _m = re.search(r'(0x4[A-Za-z0-9_-]{10,})', html)
+            if _m:
+                site_key = _m.group(1)
+        if not site_key:
+            _m = re.search(r'"sitekey"\s*:\s*"([^"]+)"', html)
+            if not _m:
+                _m = re.search(r"'sitekey'\s*:\s*'([^']+)'", html)
+            if _m:
+                site_key = _m.group(1)
+
+        if site_key:
+            self._log(f"Turnstile sitekey extracted: {site_key[:12]}…", logging.INFO)
+        else:
+            iframe_srcs = await page.evaluate(
+                "() => Array.from(document.querySelectorAll('iframe'))"
+                ".map(f => f.src).filter(Boolean)"
+            )
             self._log(
-                f"Turnstile sitekey not found in DOM — using fallback {site_key[:12]}…",
+                f"Turnstile sitekey NOT found in DOM or HTML — "
+                f"iframes on page: {iframe_srcs} — "
+                f"using fallback {DEFAULT_PAYMENT_TURNSTILE_SITEKEY[:12]}…",
                 logging.WARNING,
             )
-        else:
-            self._log(f"Turnstile sitekey: {site_key[:12]}…", logging.INFO)
+            site_key = DEFAULT_PAYMENT_TURNSTILE_SITEKEY
 
         # Solve Turnstile
         self._stage("STEP 6/6: Solving Turnstile")
