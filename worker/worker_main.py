@@ -207,7 +207,10 @@ def run_booking_job(
         date=task.date,
         firstName=task.firstName,
         lastName=task.lastName,
-        email=task.email,
+        # Pass sheet email through only when it was genuinely provided by the
+        # client. If ensure_task_email() generated it (sheet was blank), pass
+        # blank so the booking worker generates its own fresh alias per attempt.
+        email="" if email_metadata.get("email_generated") else task.email,
         phone=task.phone,
         zip=task.zip,
         country=task.country,

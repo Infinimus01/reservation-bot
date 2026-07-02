@@ -1674,20 +1674,27 @@ async def run_instance_playwright(
             first, last = contact["firstName"], contact["lastName"]
         _log(f"Generated name (sheet blank): {first} {last} | phone={phone} | zip={zip_code}")
 
-    # Email is always fresh per attempt (unique burner each time, derived from
-    # the name so it looks realistic).
-    email_provider = os.getenv("WORKER_EMAIL_PROVIDER", "faker").strip() or "faker"
-    _stage("Generating email")
-    try:
-        email = await create_alias(email_provider, first_name=first, last_name=last)
-        _log(f"Email ({email_provider}): {email}")
-    except Exception as exc:
-        _log(
-            f"Email provider '{email_provider}' failed: {exc} — falling back to faker",
-            logging.WARNING,
-        )
-        email = _create_faker_email(first, last)
-        _log(f"Faker email: {email}")
+    # Use the client-provided email from the sheet when available — ticket
+    # confirmation PDF will then go directly to the client's inbox.
+    # If the sheet had no email (user_details.email is blank), generate a
+    # fresh burner alias per attempt for anti-detection.
+    _sheet_email = (user_details.email or "").strip()
+    if _sheet_email:
+        email = _sheet_email
+        _log(f"Using sheet email: {email}")
+    else:
+        email_provider = os.getenv("WORKER_EMAIL_PROVIDER", "faker").strip() or "faker"
+        _stage("Generating email")
+        try:
+            email = await create_alias(email_provider, first_name=first, last_name=last)
+            _log(f"Email ({email_provider}): {email}")
+        except Exception as exc:
+            _log(
+                f"Email provider '{email_provider}' failed: {exc} — falling back to faker",
+                logging.WARNING,
+            )
+            email = _create_faker_email(first, last)
+            _log(f"Faker email: {email}")
 
     # ── Resolve proxy ─────────────────────────────────────────────────
     proxy_line = (user_details.upstream_proxy or user_details.proxy or "").strip()
