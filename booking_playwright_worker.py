@@ -1524,9 +1524,16 @@ class BookingEngine:
                 "() => Array.from(document.querySelectorAll('iframe'))"
                 ".map(f => f.src).filter(Boolean)"
             )
+            # Dump the portion of HTML around sitekey/turnstile mentions for diagnosis
+            _sk_ctx = ""
+            for _kw in ("sitekey", "turnstile", "cf-turnstile"):
+                _idx = html.lower().find(_kw)
+                if _idx >= 0:
+                    _sk_ctx += f"[{_kw}@{_idx}]: {html[max(0,_idx-40):_idx+120]} | "
             self._log(
                 f"Turnstile sitekey NOT found in DOM or HTML — "
-                f"iframes on page: {iframe_srcs} — "
+                f"iframes: {iframe_srcs} | "
+                f"html_ctx: {_sk_ctx[:600] or 'none'} | "
                 f"using fallback {DEFAULT_PAYMENT_TURNSTILE_SITEKEY[:12]}…",
                 logging.WARNING,
             )
