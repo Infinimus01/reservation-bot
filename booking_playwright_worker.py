@@ -510,19 +510,40 @@ async def solve_turnstile(
     page_url: str,
     site_key: str,
     log: Callable[[str], None],
+    proxy: str | None = None,
 ) -> str:
-    """Solve a Cloudflare Turnstile via CapSolver. Returns the token string."""
+    """Solve a Cloudflare Turnstile via CapSolver. Returns the token string.
+
+    Pass proxy as 'host:port:user:pass' to use AntiTurnstileTask (with proxy),
+    which avoids IP mismatch between the solver and the form submission IP.
+    """
     api_key = os.getenv("CAPSOLVER_API_KEY", "").strip()
     if not api_key:
         raise TurnstileError("CAPSOLVER_API_KEY is not set")
 
+    task: dict = {
+        "websiteURL": page_url,
+        "websiteKey": site_key,
+    }
+
+    # Use the same proxy for solving so the token IP matches the browser IP.
+    if proxy:
+        parts = proxy.split(":")
+        if len(parts) >= 4:
+            task["type"] = "AntiTurnstileTask"
+            task["proxyType"] = "http"
+            task["proxyAddress"] = parts[0]
+            task["proxyPort"] = int(parts[1])
+            task["proxyLogin"] = parts[2]
+            task["proxyPassword"] = ":".join(parts[3:])
+        else:
+            task["type"] = "AntiTurnstileTaskProxyLess"
+    else:
+        task["type"] = "AntiTurnstileTaskProxyLess"
+
     payload = {
         "clientKey": api_key,
-        "task": {
-            "type": "AntiTurnstileTaskProxyLess",
-            "websiteURL": page_url,
-            "websiteKey": site_key,
-        },
+        "task": task,
     }
 
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as http:
@@ -1549,10 +1570,11 @@ class BookingEngine:
             )
             site_key = DEFAULT_PAYMENT_TURNSTILE_SITEKEY
 
-        # Solve Turnstile
+        # Solve Turnstile using the same proxy so the token IP matches our browser IP.
         self._stage("STEP 6/6: Solving Turnstile")
         token = await solve_turnstile(
-            current_url, site_key, lambda m: self._log(m, logging.INFO)
+            current_url, site_key, lambda m: self._log(m, logging.INFO),
+            proxy=self.proxy_line,
         )
 
         # Inject T&C + token
