@@ -1577,6 +1577,18 @@ class BookingEngine:
                     }
                     inp.value = token;
                 });
+                // Fallback: Turnstile widget never rendered (no iframe, no widget div).
+                // Inject the token directly into the payment form so the POST includes it.
+                if (!document.querySelector('input[name="cf-turnstile-response"]')) {
+                    const form = document.querySelector('form');
+                    if (form) {
+                        const inp = document.createElement('input');
+                        inp.type = 'hidden';
+                        inp.name = 'cf-turnstile-response';
+                        inp.value = token;
+                        form.appendChild(inp);
+                    }
+                }
             }""",
             token,
         )
