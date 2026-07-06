@@ -1438,6 +1438,10 @@ class BookingEngine:
 
     async def _step6_complete(self, page: Page) -> None:
         await self._guard_block_with_solve(page, "final payment page")
+        # Re-inject FlareSolverr cookies before polling for the Turnstile widget.
+        # DataDome can poison cookies across Step 4→5→6 navigation, blocking
+        # challenges.cloudflare.com requests and preventing the widget from rendering.
+        await self._restore_flare_cookies("Step 6 entry")
 
         # The T&C form + Turnstile widget render asynchronously after navigation.
         # Poll up to ~40s for the widget / T&C to appear. Broadened selector to
