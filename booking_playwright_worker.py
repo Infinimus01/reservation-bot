@@ -1463,6 +1463,12 @@ class BookingEngine:
         html = await page.content()
         current_url = page.url
 
+        # Diagnostic: dump payment page structure to understand Turnstile rendering
+        self._log(
+            f"Payment page HTML[0:800]: {html[:800]}",
+            logging.WARNING,
+        )
+
         if _is_order_limit(html):
             raise OrderLimitError("Order limit on final payment page")
 
