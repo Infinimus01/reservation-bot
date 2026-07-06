@@ -1594,7 +1594,9 @@ class BookingEngine:
         )
         self._log("T&C checked, Turnstile token injected", logging.INFO)
 
-        # Click Complete
+        # Click Complete — use form.submit() directly to bypass any client-side
+        # Turnstile validation JS that fires on button click and would redirect
+        # to /donation when the widget didn't render in this browser session.
         self._stage("STEP 6/6: Clicking Complete")
         try:
             async with page.expect_navigation(
@@ -1602,12 +1604,12 @@ class BookingEngine:
             ):
                 await page.evaluate("""
                 () => {
+                    const form = document.forms[0] || document.querySelector('form');
+                    if (form) { form.submit(); return true; }
                     const btn = document.querySelector(
                         'button[type="submit"], input[type="submit"], button.complete, .btn-complete'
                     );
                     if (btn) { btn.click(); return true; }
-                    const form = document.forms[0];
-                    if (form) { form.submit(); return true; }
                     return false;
                 }
                 """)
