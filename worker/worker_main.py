@@ -387,9 +387,21 @@ class RabbitMQWorker:
         else:
             channel.basic_nack(delivery_tag=delivery_tag, requeue=decision.requeue)
 
+    def _requeue_with_sticky_proxy(
+        self, job: BookingJobMessage, proxy: str, delivery_attempt: int
+    ) -> None:
+        """Re-publish the job with the current proxy locked in so the retry
+        uses the same IP. Delivery count is tracked in metadata (not x-death
+        headers) because this is a fresh message, not a DLQ requeue."""
+        job.task.upstream_proxy = proxy
+        job.metadata["delivery_attempt"] = delivery_attempt + 1
+        self.result_publisher.publish_booking_job(job)
+
     def _handle_delivery(self, properties: Any, body: bytes) -> DeliveryDecision:
         job = BookingJobMessage.model_validate_json(body)
-        delivery_attempt = broker_retry_count(
+        # Prefer metadata-tracked count (set by _requeue_with_sticky_proxy) so
+        # the retry limit is enforced correctly across re-publishes.
+        delivery_attempt = job.metadata.get("delivery_attempt") or broker_retry_count(
             getattr(properties, "headers", None),
             self.settings.rabbitmq.booking_queue,
         )
@@ -444,7 +456,6 @@ class RabbitMQWorker:
             )
 
         except (TimeoutError, DataDomeBlockError) as exc:
-            # Transient — retry up to max_retries with a fresh proxy next time
             if delivery_attempt < self.settings.rabbitmq.booking_max_retries:
                 logger.warning(
                     "Retrying task %s after transient failure (attempt %d/%d): %s",
@@ -453,7 +464,8 @@ class RabbitMQWorker:
                     self.settings.rabbitmq.booking_max_retries + 1,
                     exc,
                 )
-                return DeliveryDecision(ack=False, requeue=False)
+                self._requeue_with_sticky_proxy(job, upstream_proxy, delivery_attempt)
+                return DeliveryDecision(ack=True)
 
             failure = self._build_failure(
                 job=job,
@@ -504,7 +516,8 @@ class RabbitMQWorker:
                     result.stage,
                     result.failure_reason,
                 )
-                return DeliveryDecision(ack=False, requeue=False)
+                self._requeue_with_sticky_proxy(job, upstream_proxy, delivery_attempt)
+                return DeliveryDecision(ack=True)
 
             logger.warning(
                 "Task %s hit retry limit — publishing terminal failure",
